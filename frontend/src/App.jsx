@@ -1,8 +1,10 @@
 import { useState } from 'react'
 
-// FAKE backend for now: waits 2 seconds, then returns hardcoded data.
-// Later we will replace this function with a real call to POST /analyze.
-function analyzeAudio(file) {
+// Change this to false to use your teammate's real backend.
+const USE_MOCK = true
+
+// FAKE backend: waits 2 seconds, then returns hardcoded data.
+function mockAnalyze() {
   return new Promise((resolve) => {
     setTimeout(() => {
       resolve({
@@ -17,6 +19,26 @@ function analyzeAudio(file) {
   })
 }
 
+// REAL backend: sends the file to POST /analyze
+async function realAnalyze(file) {
+  const formData = new FormData()
+  formData.append('audio_file', file)
+
+  const response = await fetch('/analyze', {
+    method: 'POST',
+    body: formData,
+  })
+
+  if (!response.ok) {
+    throw new Error('Server error: ' + response.status)
+  }
+  return response.json()
+}
+
+function analyzeAudio(file) {
+  return USE_MOCK ? mockAnalyze() : realAnalyze(file)
+}
+
 // Picks colors based on the score: red (high), yellow (medium), green (low)
 function getRiskColors(score) {
   if (score >= 60) return { bar: 'bg-red-500', text: 'text-red-400' }
@@ -29,10 +51,12 @@ function App() {
   const [dragging, setDragging] = useState(false)
   const [loading, setLoading] = useState(false)
   const [result, setResult] = useState(null)
+  const [error, setError] = useState(null)
 
   function chooseFile(newFile) {
     setFile(newFile)
     setResult(null)
+    setError(null)
   }
 
   function handleDrop(e) {
@@ -50,9 +74,15 @@ function App() {
   async function handleAnalyze() {
     setLoading(true)
     setResult(null)
-    const data = await analyzeAudio(file)
-    setResult(data)
-    setLoading(false)
+    setError(null)
+    try {
+      const data = await analyzeAudio(file)
+      setResult(data)
+    } catch (err) {
+      setError('Could not analyze the audio. Is the backend running?')
+    } finally {
+      setLoading(false)
+    }
   }
 
   const colors = result ? getRiskColors(result.risk_score) : null
@@ -99,6 +129,8 @@ function App() {
           <p className="text-slate-300">Analyzing audio...</p>
         </div>
       )}
+
+      {error && <p className="mt-6 text-red-400">{error}</p>}
 
       {result && (
         <div className="mt-8 w-full max-w-md bg-slate-800 rounded-xl p-6">
