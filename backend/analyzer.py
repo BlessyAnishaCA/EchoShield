@@ -1,62 +1,52 @@
 import librosa
 import numpy as np
 
-def analyze_audio(file_path):
-    # Load the audio file
-    y, sr = librosa.load(file_path, sr=None)
+def extract_features(file_path):
+    y, sr = librosa.load(file_path, sr=16000)
 
-    # ---- Feature 1: Pitch variation ----
-    # Real voices naturally wobble in pitch. AI voices are often too "flat" and steady.
-    pitches, magnitudes = librosa.piptrack(y=y, sr=sr)
-    pitch_values = pitches[magnitudes > np.median(magnitudes)]
-    pitch_std = np.std(pitch_values) if len(pitch_values) > 0 else 0
+    # Pitch variation in semitones (voiced frames only)
+    f0 = librosa.yin(y, fmin=75, fmax=400, sr=sr)
+    rms = librosa.feature.rms(y=y)[0]
+    n = min(len(f0), len(rms))
+    f0, rms = f0[:n], rms[:n]
+    mask = (rms > 0.1 * rms.max()) & (f0 > 76) & (f0 < 395)
+    fv = f0[mask]
+    pitch_std = float(np.std(12 * np.log2(fv / np.median(fv)))) if len(fv) > 10 else 0.0
 
-    # ---- Feature 2: Silence / pause ratio ----
-    # Real speech has natural pauses and breathing gaps. AI speech often has unnaturally
-    # even or missing pauses.
+    # Silence ratio
     intervals = librosa.effects.split(y, top_db=25)
-    total_speech_duration = sum((end - start) for start, end in intervals) / sr
-    total_duration = len(y) / sr
-    silence_ratio = 1 - (total_speech_duration / total_duration) if total_duration > 0 else 0
+    speech = sum(e - s for s, e in intervals) / sr
+    silence_ratio = float(1 - speech / (len(y) / sr))
 
-    # ---- Feature 3: Spectral flatness ----
-    # Measures how "noise-like" vs "tone-like" the sound is. Synthetic voices often
-    # have unnaturally smooth/flat spectral characteristics.
-    spectral_flatness = np.mean(librosa.feature.spectral_flatness(y=y))
+    # Spectral flatness
+    flat = float(np.mean(librosa.feature.spectral_flatness(y=y)))
 
-    # ---- Scoring logic ----
-    # Each of these thresholds is a starting guess based on typical voice behavior.
-    # We'll likely tune these numbers once we test on real vs AI clips.
-    risk_score = 0
-    reasons = []
+    return {"pitch_std": round(pitch_std, 3),
+            "silence_ratio": round(silence_ratio, 3),
+            "spectral_flatness": round(flat, 4)}
 
-    if pitch_std < 15:
-        risk_score += 35
+def analyze_audio(file_path):
+    f = extract_features(file_path)
+    score, reasons = 0, []
+
+    if f["pitch_std"] < 4.5:
+        score += 40
         reasons.append("Unusually flat pitch variation")
-
-    if silence_ratio < 0.05:
-        risk_score += 30
+    if f["silence_ratio"] < 0.30:
+        score += 30
         reasons.append("Missing natural breathing pauses")
+    if f["spectral_flatness"] < 0.030:
+        score += 30
+        reasons.append("Unnaturally smooth spectrum")
 
-    if spectral_flatness > 0.3:
-        risk_score += 35
-        reasons.append("Spectral irregularity detected")
-
-    # Cap the score at 100
-    risk_score = min(risk_score, 100)
-
-    if risk_score >= 60:
+    if score >= 60:
         verdict = "Likely AI-Generated"
-    elif risk_score >= 30:
+    elif score >= 30:
         verdict = "Uncertain"
     else:
         verdict = "Likely Human"
-
     if not reasons:
         reasons.append("No strong synthetic-voice indicators detected")
 
-    return {
-        "risk_score": risk_score,
-        "verdict": verdict,
-        "reasons": reasons
-    }
+    return {"risk_score": score, "verdict": verdict,
+            "reasons": reasons, "features": f}
